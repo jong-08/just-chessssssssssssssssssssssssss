@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>체스 평가치</title>
+    <!-- Tailwind CSS CDN --><script src="https://cdn.tailwindcss.com"></script>
+    <!-- chess.js CDN (PGN 파싱 및 게임 로직용) --><script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    <!-- Stockfish.js CDN (엔진 분석용) --><!-- <script src="https://cdnjs.cloudflare.com/ajax/libs/stockfish/10.0.2/stockfish.js"></script> --><!-- 직접 로드 대신 fetch로 변경 --><style>
+        /* 커스텀 체스판 색상 */
+        .light-square {
+            background-color: #f0d9b5; /* 밝은 칸 */
+        }
+        .dark-square {
+            background-color: #b58863; /* 어두운 칸 */
+        }
+
+        /* 체스판 컨테이너의 고정 너비 정의 */
+        .chess-board-container {
+            width: 400px; /* 고정된 너비 (데스크톱) */
+            max-width: 100%; /* 모바일에서 화면을 넘지 않도록 */
+        }
+
+        /* ---------------------------------------------------- */
+        /* 핵심 수정: 개별 칸의 1:1 정사각형 비율 강제 및 기물 위치 조정 */
+        /* ---------------------------------------------------- */
+        #chessboard > div {
+            padding-bottom: 100%; /* 높이를 너비와 동일하게 강제 (1:1 비율 보장) */
+            height: 0;
+            position: relative; /* 기물 절대 위치 지정을 위한 기준 */
+        }
+        
+        /* 체스 말 스타일 (절대 위치 지정) */
+        .chess-piece {
+            font-size: 2.75rem; /* 기본 크기 */
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: default;
+            user-select: none;
+            /* 절대 위치를 사용하여 부모 div(정사각형 칸)를 가득 채움 */
+            position: absolute; 
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        /* ---------------------------------------------------- */
+
+        /* 기물 색상 추가: 시각적 안정성을 위해 명시적으로 지정 */
+        .white-piece {
+            color: #EEEEEE; /* 흰색 기물 (약간 회색빛) */
+            text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.4); /* 명암 대비를 위한 그림자 */
+        }
+        .black-piece {
+            /* 외곽선 기호에 순수 검은색을 적용합니다. */
+            color: #000000; 
+            /* 강제적인 텍스트 그림자는 외곽선 기호의 깔끔함을 해칠 수 있어 제거합니다. */
+        }
+        
+        /* 반응형 폰트 크기 및 보드 크기 조정 */
+        @media (max-width: 640px) {
+            .chess-piece {
+                font-size: 2rem;
+            }
+        }
+        @media (max-width: 480px) {
+            .chess-piece {
+                font-size: 1.75rem;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center font-sans p-4">
+
+    <!-- 메인 앱 컨테이너 --><div class="bg-white p-5 sm:p-8 rounded-xl shadow-2xl w-full max-w-2xl">
+
+        <!-- 헤더 --><header class="text-center mb-6">
+            <h1 class="text-3xl sm:text-4xl font-bold text-gray-800">체스 평가치</h1>
+            <p class="text-indigo-600 font-semibold mt-2 text-lg">
+                개발자: 20918장종윤
+            </p>
+        </header>
+
+        <!-- 체스판: aspect-square 제거 및 chess-board-container로 고정 너비와 1:1 비율 CSS로 관리 --><div id="chessboard" class="chess-board-container mx-auto grid grid-cols-8 shadow-lg border-4 border-gray-700 rounded-md overflow-hidden mb-5">
+            <!-- 체스판 칸은 JavaScript로 생성됩니다 --></div>
+
+        <!-- 유리함 표시 --><div id="evaluation-display" class="bg-indigo-100 border-l-4 border-indigo-500 text-indigo-700 p-4 rounded-lg text-center min-h-[4rem] mb-5 font-semibold text-lg flex items-center justify-center">
+            '유리함 분석' 버튼을 눌러주세요.
+        </div>
+
+        <!-- 현재 수 표시 --><div id="move-display" class="bg-gray-100 rounded-lg p-3 text-center min-h-[4rem] mb-5 font-mono text-lg text-gray-700 flex items-center justify-center">
+            PGN을 입력하고 '시각화'를 누르세요.
+        </div>
+
+        <!-- 컨트롤 버튼 --><div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-5">
+            <button id="prev-move" class="p-3 bg-gray-500 text-white rounded-lg font-semibold shadow-md hover:bg-gray-600 transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                이전 수
+            </button>
+            <button id="next-move" class="p-3 bg-blue-600 text-white rounded-lg font-semibold shadow-md hover:bg-blue-700 transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                다음 수
+            </button>
+            <button id="visualize" class="p-3 bg-green-600 text-white rounded-lg font-semibold shadow-md hover:bg-green-700 transition duration-200 col-span-1">
+                시각화
+            </button>
+            <button id="analyze" class="p-3 bg-indigo-600 text-white rounded-lg font-semibold shadow-md hover:bg-indigo-700 transition duration-200 col-span-1">
+                유리함 분석
+            </button>
+            <button id="reset" class="p-3 bg-red-600 text-white rounded-lg font-semibold shadow-md hover:bg-red-700 transition duration-200 col-span-1">
+                초기화
+            </button>
+        </div>
+
+        <!-- PGN 입력란 --><textarea id="pgn-input" class="w-full h-32 bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm resize-y font-mono" placeholder="여기에 PGN 기보를 붙여넣으세요...\n\n예: 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"></textarea>
+
+        <!-- 메시지 영역 --><div id="message-area" class="text-red-500 text-center h-6 text-sm mt-2"></div>
+    </div>
+
+    <script>
+        // DOM 요소 가져오기
+        const chessboard = document.getElementById('chessboard');
+        const pgnInput = document.getElementById('pgn-input');
+        const visualizeBtn = document.getElementById('visualize');
+        const resetBtn = document.getElementById('reset');
+        const nextMoveBtn = document.getElementById('next-move');
+        const prevMoveBtn = document.getElementById('prev-move');
+        const moveDisplay = document.getElementById('move-display');
+        const messageArea = document.getElementById('message-area');
+        const analyzeBtn = document.getElementById('analyze');
+        const evalDisplay = document.getElementById('evaluation-display');
+
+        // 체스 말 유니코드 매핑
+        const pieceUnicode = {
+            'w': { 'p': '♙', 'r': '♖', 'n': '♘', 'b': '♗', 'q': '♕', 'k': '♔' },
+            // 요청에 따라 흑색 기물도 외곽선(빈) 기호를 사용하고 CSS로 색상을 검은색으로 칠하여 '검은색 외곽선'처럼 보이게 함
+            'b': { 'p': '♙', 'r': '♖', 'n': '♘', 'b': '♗', 'q': '♕', 'k': '♔' }
+        };
+
+        let game = new Chess(); // chess.js 인스턴스
+        let moveHistory = []; // PGN에서 파싱된 수순
+        let currentMoveIndex = 0; // 현재 수 인덱스
+        let lastEvaluation = null; // 마지막 분석 결과 저장
+        let stockfish = null; // Stockfish 워커를 null로 초기화
+
+        // Stockfish로부터 메시지 수신 핸들러
+        const handleStockfishMessage = (event) => {
+            const message = event.data;
+            let scoreData = null;
+
+            if (message.includes('score cp')) {
+                const parts = message.split(' ');
+                const cpIndex = parts.indexOf('cp') + 1;
+                const score = parseInt(parts[cpIndex]) / 100.0;
+                // Stockfish는 현재 턴 기준 점수를 주므로, 백 기준 점수로 변환
+                const turn = game.turn();
+                const finalScore = (turn === 'w') ? score : -score;
+                scoreData = { type: 'cp', value: finalScore };
+            } else if (message.includes('score mate')) {
+                const parts = message.split(' ');
+                const mateIndex = parts.indexOf('mate') + 1;
+                const score = parseInt(parts[mateIndex]);
+                const turn = game.turn();
+                const finalScore = (turn === 'w') ? score : -score;
+                scoreData = { type: 'mate', value: finalScore };
+            }
+
+            // 'bestmove'가 오기 전까지는 중간 점수일 수 있으므로 저장만 해둠
+            if (scoreData) {
+                lastEvaluation = scoreData;
+            }
+
+            // 'bestmove'는 분석이 끝났음을 의미
+            if (message.startsWith('bestmove')) {
+                displayEvaluation(lastEvaluation);
+                analyzeBtn.disabled = false;
+                analyzeBtn.textContent = '유리함 분석';
+            }
+        };
+
+        // Stockfish 엔진 비동기 초기화
+        async function initializeStockfish() {
+            evalDisplay.textContent = '분석 엔진 로드 중...';
+            analyzeBtn.disabled = true; // 로드 완료까지 비활성화
+            analyzeBtn.textContent = '엔진 로드 중';
+
+            try {
+                // CDN URL을 jsdelivr로 변경 (CORS 정책이 다를 수 있음)
+                const stockfishUrl = 'https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js';
+                const response = await fetch(stockfishUrl);
+                if (!response.ok) {
+                    throw new Error(`Failed to fetch Stockfish: ${response.statusText}`);
+                }
+                const scriptText = await response.text();
+                // 스크립트 내용으로 Blob 객체 생성
+                const blob = new Blob([scriptText], { type: 'application/javascript' });
+                // Blob 객체로 Object URL 생성
+                const objectURL = URL.createObjectURL(blob);
+                
+                // Object URL을 Worker 생성자에 전달
+                stockfish = new Worker(objectURL);
+                stockfish.onmessage = handleStockfishMessage; // 핸들러 연결
+
+                // 엔진 준비 명령
+                stockfish.postMessage('uci');
+                stockfish.postMessage('isready');
+                
+                // 분석 버튼 활성화
+                analyzeBtn.disabled = false;
+                analyzeBtn.textContent = '유리함 분석';
+                evalDisplay.textContent = "'유리함 분석' 버튼을 눌러주세요.";
+
+            } catch (error) {
+                console.error('Failed to initialize Stockfish worker:', error);
+                evalDisplay.textContent = '엔진 로드 실패. 새로고침하세요.';
+                analyzeBtn.disabled = true;
+                analyzeBtn.textContent = '로드 실패';
+            }
+        }
+
+        // 유리함 분석 결과 표시
+        function displayEvaluation(scoreData) {
+            if (!scoreData) {
+                evalDisplay.textContent = '분석 정보 없음';
+                return;
+            }
+
+            if (scoreData.type === 'mate') {
+                if (scoreData.value > 0) {
+                    evalDisplay.textContent = `백이 ${scoreData.value}수 메이트`;
+                } else {
+                    evalDisplay.textContent = `흑이 ${-scoreData.value}수 메이트`;
+                }
+            } else if (scoreData.type === 'cp') {
+                const score = scoreData.value;
+                let text = '';
+
+                if (score > 1.0) text = `백이 크게 유리 (+${score.toFixed(1)})`;
+                else if (score > 0.3) text = `백이 약간 유리 (+${score.toFixed(1)})`;
+                else if (score < -1.0) text = `흑이 크게 유리 (${score.toFixed(1)})`;
+                else if (score < -0.3) text = `흑이 약간 유리 (${score.toFixed(1)})`;
+                else text = `대등함 (${score.toFixed(1)})`;
+                
+                evalDisplay.textContent = text;
+            }
+        }
+
+        // 체스판을 그리는 함수
+        function drawBoard() {
+            const board = game.board(); // 현재 보드 상태 가져오기
+            chessboard.innerHTML = ''; // 보드 초기화
+
+            for (let i = 0; i < 8; i++) { // 행 (rank, 8부터 1)
+                for (let j = 0; j < 8; j++) { // 열 (file, a부터 h)
+                    const square = document.createElement('div');
+                    // 표준 체스판 색상 논리: (i + j)의 합이 홀수면 밝은 칸, 짝수면 어두운 칸
+                    const isLight = (i + j) % 2 !== 0;
+                    square.classList.add(isLight ? 'light-square' : 'dark-square');
+
+                    const piece = board[i][j];
+                    if (piece) {
+                        const pieceElement = document.createElement('span');
+                        pieceElement.classList.add('chess-piece');
+                        pieceElement.textContent = pieceUnicode[piece.color][piece.type];
+                        
+                        // 기물 색상을 명시적으로 지정하여 시각적 안정성 확보
+                        if (piece.color === 'w') {
+                            pieceElement.classList.add('white-piece');
+                        } else {
+                            pieceElement.classList.add('black-piece');
+                        }
+                        
+                        square.appendChild(pieceElement);
+                    }
+                    chessboard.appendChild(square);
+                }
+            }
+        }
+
+        // 버튼 상태 업데이트
+        function updateButtonStates() {
+            prevMoveBtn.disabled = currentMoveIndex === 0;
+            nextMoveBtn.disabled = currentMoveIndex === moveHistory.length;
+        }
+
+        // 현재 수 표시 업데이트
+        function updateMoveDisplay() {
+            if (currentMoveIndex === 0) {
+                moveDisplay.textContent = '게임 시작';
+            } else {
+                const move = moveHistory[currentMoveIndex - 1];
+                const moveNumber = Math.ceil(currentMoveIndex / 2);
+                const color = (currentMoveIndex % 2 === 1) ? '백' : '흑';
+                moveDisplay.textContent = `${moveNumber}. ${color}: ${move}`;
+            }
+        }
+
+        // '시각화' 버튼 클릭 이벤트
+        visualizeBtn.addEventListener('click', () => {
+            const pgn = pgnInput.value;
+            if (!pgn) {
+                messageArea.textContent = 'PGN을 입력하세요.';
+                return;
+            }
+
+            const tempGame = new Chess();
+            const loaded = tempGame.load_pgn(pgn);
+
+            if (loaded) {
+                moveHistory = tempGame.history();
+                game.reset(); // 게임을 초기 상태로 리셋
+                currentMoveIndex = 0;
+                drawBoard();
+                updateButtonStates();
+                updateMoveDisplay();
+                messageArea.textContent = 'PGN이 로드되었습니다. "다음 수"를 누르세요.';
+                evalDisplay.textContent = "분석 대기 중..."; // 리셋
+                lastEvaluation = null;
+            } else {
+                messageArea.textContent = '유효하지 않은 PGN입니다. 형식을 확인해주세요.';
+                moveHistory = [];
+                currentMoveIndex = 0;
+            }
+        });
+
+        // '다음 수' 버튼 클릭 이벤트
+        nextMoveBtn.addEventListener('click', () => {
+            if (currentMoveIndex < moveHistory.length) {
+                game.move(moveHistory[currentMoveIndex]);
+                currentMoveIndex++;
+                drawBoard();
+                updateButtonStates();
+                updateMoveDisplay();
+                evalDisplay.textContent = "포지션 변경됨. '유리함 분석' 필요."; // 분석 리셋
+                lastEvaluation = null;
+            }
+        });
+
+        // '이전 수' 버튼 클릭 이벤트
+        prevMoveBtn.addEventListener('click', () => {
+            if (currentMoveIndex > 0) {
+                game.undo();
+                currentMoveIndex--;
+                drawBoard();
+                updateButtonStates();
+                updateMoveDisplay();
+                evalDisplay.textContent = "포지션 변경됨. '유리함 분석' 필요."; // 분석 리셋
+                lastEvaluation = null;
+            }
+        });
+
+        // '유리함 분석' 버튼 클릭 이벤트
+        analyzeBtn.addEventListener('click', () => {
+            if (!stockfish) {
+                evalDisplay.textContent = '엔진이 아직 로드되지 않았습니다.';
+                return;
+            }
+            const fen = game.fen();
+            evalDisplay.textContent = '분석 중... (약 5-10초)';
+            analyzeBtn.disabled = true;
+            analyzeBtn.textContent = '분석 중...';
+            
+            lastEvaluation = null; // 이전 분석 결과 초기화
+            stockfish.postMessage('position fen ' + fen);
+            stockfish.postMessage('go depth 15'); // 분석 깊이 설정 (숫자가 클수록 정확하지만 오래 걸림)
+        });
+
+        // '초기화' 버튼 클릭 이벤트
+        resetBtn.addEventListener('click', () => {
+            game.reset();
+            moveHistory = [];
+            currentMoveIndex = 0;
+            pgnInput.value = '';
+            drawBoard();
+            updateButtonStates();
+            moveDisplay.textContent = 'PGN을 입력하고 \'시각화\'를 누르세요.';
+            messageArea.textContent = '';
+            evalDisplay.textContent = "'유리함 분석' 버튼을 눌러주세요."; // 리셋
+            lastEvaluation = null;
+
+            // 분석 중이었다면 중지
+            if(stockfish) {
+                stockfish.postMessage('stop');
+                analyzeBtn.disabled = false;
+                stockfish.postMessage('ucinewgame'); // 엔진 초기화
+                analyzeBtn.textContent = '유리함 분석';
+            }
+        });
+
+        // 초기화
+        function initialize() {
+            drawBoard();
+            updateButtonStates();
+            initializeStockfish(); // Stockfish 비동기 로드 시작
+        }
+
+        initialize();
+    </script>
+</body>
+</html>
